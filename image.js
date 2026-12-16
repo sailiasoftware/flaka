@@ -23,51 +23,26 @@ function clientAcceptsWebp(headers) {
   return accept.includes('image/webp');
 }
 
-// Gallery sizes are bounds, whereas grid cards promise exact dimensions.
-const BOOKING_GRID_WIDTHS = new Set([160, 240, 320, 480, 640, 960, 1280, 1920]);
-
-const GALLERY_WIDTHS = new Set([32, 50, 64, 80, 100, 150, 320, 480, 640, 800, 960, 1280, 1600, 2048]);
-
-function getPresetRequest(query) {
-  if (query.preset === undefined || query.preset === null) return null;
-  if (!['booking-grid', 'gallery'].includes(query.preset) || typeof query.key !== 'string') return false;
-  const gallery = query.preset === 'gallery';
-  const widths = gallery ? GALLERY_WIDTHS : BOOKING_GRID_WIDTHS;
-  if (typeof query.width !== 'string' || !/^[1-9]\d*$/.test(query.width) || !widths.has(Number(query.width))) return false;
-  const format = query.format === undefined ? 'webp' : query.format;
-  if (!['avif', 'webp', 'jpeg'].includes(format)) return false;
-  const masterKey = query.key.replace(/^\/+/, '').replace(/^\d+x\d+\//, '');
-  if (!/\.(jpe?g|png|webp)$/i.test(masterKey) || /(^|\/)\.\.?($|\/)|[\u0000-\u001f]/.test(masterKey)) return false;
-  const width = Number(query.width);
-  const extension = format === 'jpeg' ? 'jpg' : format;
-  // Bound tall originals too, so a portrait cannot trigger an unbounded AVIF encode.
-  const height = gallery ? Math.min(width * 2, 2048) : Math.round(width / 1.57);
-  return {
-    masterKey, width, height, format,
-    optimizedKey: `${query.preset}/v1/${format}/${width}w/${masterKey}.${extension}`,
-  };
-}
-
-async function optimize(s3Object, width, height, headers, format, preset = null) {
+async function optimize(s3Object, width, height, headers, format, { fit = 'contain', quality } = {}) {
   const image = sharp(s3Object.Body);
   if (format) image.rotate(); // Apply EXIF orientation before resizing.
   image.resize({
-    fit: preset === 'booking-grid' ? sharp.fit.cover : sharp.fit.inside,
+    fit: fit === 'cover' ? sharp.fit.cover : sharp.fit.inside,
     width, height,
-    // Card variants promise exact dimensions; ordinary exports never enlarge.
-    withoutEnlargement: preset !== 'booking-grid',
+    // Cover fills the exact box. Contain preserves the original aspect ratio without enlargement.
+    withoutEnlargement: fit !== 'cover',
   });
 
   let contentType;
   if (format === 'jpeg') {
-    image.flatten({ background: '#ffffff' }).jpeg({ quality: preset === 'booking-grid' ? 78 : 90 });
+    image.flatten({ background: '#ffffff' }).jpeg({ quality: quality ?? 90 });
     contentType = 'image/jpeg';
   } else if (format === 'avif') {
     // Higher effort timed out on large photos within the 10-second Lambda limit.
-    image.avif({ quality: 50, effort: 1 });
+    image.avif({ quality: quality ?? 50, effort: 1 });
     contentType = 'image/avif';
   } else if (format === 'webp') {
-    image.webp({ quality: 75, effort: 4 });
+    image.webp({ quality: quality ?? 75, effort: 4 });
     contentType = 'image/webp';
   } else if (format === 'png') {
     image.png();
@@ -84,4 +59,4 @@ async function optimize(s3Object, width, height, headers, format, preset = null)
   return { buffer: await image.toBuffer(), contentType };
 }
 
-module.exports = { getExplicitFormat, getOptimizedKey, getPresetRequest, optimize };
+module.exports = { getExplicitFormat, getOptimizedKey, optimize };

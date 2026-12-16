@@ -4,7 +4,8 @@ const AWS = require('aws-sdk');
 const S3 = new AWS.S3({
   signatureVersion: 'v4',
 });
-const { getExplicitFormat, getOptimizedKey, getPresetRequest, optimize } = require('./image');
+const { getExplicitFormat, getOptimizedKey, optimize } = require('./image');
+const { getTransformRequest } = require('./transform');
 
 
 //Get env variables
@@ -19,7 +20,7 @@ const DEFAULT_RESOLUTION = process.env.DEFAULT_RESOLUTION;
 const ALLOWED_IMAGE_TYPES = ['image/jpg', 'image/jpeg', 'image/png', 'image/webp'];
 
 /** Bumps when handler behavior changes — check CloudWatch or response header X-Flaka-Build */
-const BUILD_ID = 'gallery-2026-12-16';
+const BUILD_ID = 'transforms-2026-12-16';
 console.log('[flaka] build', BUILD_ID);
 
 function withBuildHeaders(headers) {
@@ -48,15 +49,15 @@ exports.handler = async function (event) {
 async function handleRequest(event) {
   const query = event.queryStringParameters || {};
   const key = query.key;
-  const presetRequest = getPresetRequest(query);
-  if (presetRequest === false) {
+  const transform = getTransformRequest(query);
+  if (transform === false) {
     return {
       statusCode: 400,
       headers: withBuildHeaders({ 'Content-Type': 'text/plain; charset=utf-8' }),
-      body: 'Invalid image preset, width, format or source key.',
+      body: 'Invalid image dimensions, fit, format, quality or source key.',
     };
   }
-  const format = presetRequest ? presetRequest.format : getExplicitFormat(query.format);
+  const format = transform ? transform.format : getExplicitFormat(query.format);
   if (format === false) {
     return {
       statusCode: 400,
@@ -66,7 +67,7 @@ async function handleRequest(event) {
   }
 
   // Normalise S3 bucket key to get it in the form "1280x720/test/test0.jpg"
-  const keyNormalisationResult = presetRequest || checkAndNormaliseKey(key);
+  const keyNormalisationResult = transform || checkAndNormaliseKey(key);
   if (keyNormalisationResult === null) {
     // This may happen if the requested resolution is not allowed
     return {
@@ -75,7 +76,7 @@ async function handleRequest(event) {
       body: 'Forbidden key. The resolution may not be allowed',
     };
   }
-  const optimizedKey = presetRequest ? presetRequest.optimizedKey : getOptimizedKey(keyNormalisationResult.optimizedKey, format);
+  const optimizedKey = transform ? transform.optimizedKey : getOptimizedKey(keyNormalisationResult.optimizedKey, format);
 
   // Check if optimized image already exists at the given resolution in the optimized bucket
   try {
@@ -112,7 +113,7 @@ async function handleRequest(event) {
     // The original file is an image. Optimize it...
     const s3Object = await S3.getObject({ Bucket: MASTER_BUCKET, Key: masterKey }).promise();
     const headers = (event.headers && typeof event.headers === 'object' && event.headers) || {};
-    const optimizedObject = await optimize(s3Object, width, height, headers, format, query.preset);
+    const optimizedObject = await optimize(s3Object, width, height, headers, format, transform || {});
 
     await S3.putObject({
       Body: optimizedObject.buffer,
