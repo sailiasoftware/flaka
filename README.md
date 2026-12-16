@@ -42,6 +42,27 @@ These requests use separate `formats/v1/jpeg/...original.webp.jpg` or `formats/v
 
 Unsupported explicit formats or source types return 400. Failed explicit conversion returns 500, rather than redirecting to an incompatible original. Ordinary requests retain their existing cache paths and original-file fallback. Missing/invalid resolutions return 403. `X-Flaka-Build` identifies the deployed handler.
 
+## Booking grid images
+
+Use `?key=path%2Fphoto.jpg&preset=booking-grid&width=640&format=webp`.
+The preset accepts widths 160, 240, 320, 480, 640, 960, 1280 and 1920;
+height is rounded from width / 1.57 to match Sailia's booking cards.
+It applies EXIF orientation and centre crops to exact dimensions, including
+enlargement for small originals, so responsive width descriptors stay accurate.
+JPEG, PNG and WebP sources are supported.
+
+AVIF (`format=avif`) uses quality 50 with effort 4; WebP uses quality 75.
+`format=jpeg` provides a quality 78 fallback on white.
+The preset does not use Accept negotiation, and its
+`booking-grid/v1/<format>/<width>w/...` cache is separate from existing
+browser and Google export images. Invalid presets, widths, formats and source
+keys return 400. Conversion failures return 500.
+These widths are validated by the preset, independently of ALLOWED_RESOLUTIONS.
+
+Deploy this optimizer and verify AVIF, WebP and JPEG preset responses **before**
+deploying the Sailia booking grid caller. Existing callers remain compatible;
+rolling back Sailia does not require rolling back the optimizer.
+
 ## Tests
 
 Run `npm ci` and `npm test`. Tests generate image buffers locally and exercise conversion, dimensions, transparency, orientation and cache separation; no AWS calls are made.

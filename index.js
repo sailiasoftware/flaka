@@ -4,7 +4,7 @@ const AWS = require('aws-sdk');
 const S3 = new AWS.S3({
   signatureVersion: 'v4',
 });
-const { getExplicitFormat, getOptimizedKey, optimize } = require('./image');
+const { getExplicitFormat, getOptimizedKey, getBookingGridRequest, optimize } = require('./image');
 
 
 //Get env variables
@@ -19,7 +19,7 @@ const DEFAULT_RESOLUTION = process.env.DEFAULT_RESOLUTION;
 const ALLOWED_IMAGE_TYPES = ['image/jpg', 'image/jpeg', 'image/png', 'image/webp'];
 
 /** Bumps when handler behavior changes — check CloudWatch or response header X-Flaka-Build */
-const BUILD_ID = 'google-jpeg-2026-11-09a';
+const BUILD_ID = 'booking-grid-2026-12-16a';
 console.log('[flaka] build', BUILD_ID);
 
 function withBuildHeaders(headers) {
@@ -48,7 +48,15 @@ exports.handler = async function (event) {
 async function handleRequest(event) {
   const query = event.queryStringParameters || {};
   const key = query.key;
-  const format = getExplicitFormat(query.format);
+  const card = getBookingGridRequest(query);
+  if (card === false) {
+    return {
+      statusCode: 400,
+      headers: withBuildHeaders({ 'Content-Type': 'text/plain; charset=utf-8' }),
+      body: 'Invalid booking-grid preset, width, format or source key.',
+    };
+  }
+  const format = card ? card.format : getExplicitFormat(query.format);
   if (format === false) {
     return {
       statusCode: 400,
@@ -58,7 +66,7 @@ async function handleRequest(event) {
   }
 
   // Normalise S3 bucket key to get it in the form "1280x720/test/test0.jpg"
-  const keyNormalisationResult = checkAndNormaliseKey(key);
+  const keyNormalisationResult = card || checkAndNormaliseKey(key);
   if (keyNormalisationResult === null) {
     // This may happen if the requested resolution is not allowed
     return {
@@ -67,7 +75,7 @@ async function handleRequest(event) {
       body: 'Forbidden key. The resolution may not be allowed',
     };
   }
-  const optimizedKey = getOptimizedKey(keyNormalisationResult.optimizedKey, format);
+  const optimizedKey = card ? card.optimizedKey : getOptimizedKey(keyNormalisationResult.optimizedKey, format);
 
   // Check if optimized image already exists at the given resolution in the optimized bucket
   try {
@@ -81,10 +89,7 @@ async function handleRequest(event) {
     /* The file is not in the optimized bucket yet */
   }
 
-  const keyParts = keyNormalisationResult.keyParts; // keyParts is the differnt sections of key (formed by regex)
-  const width = parseInt(keyParts[2], 10);
-  const height = parseInt(keyParts[3], 10);
-  const masterKey = keyParts[4]; // Key without the resolution. Example: "wind/surfing/test.jpg"
+  const { width, height, masterKey } = keyNormalisationResult;
 
   try {
     // Check if the file is an image
@@ -107,7 +112,7 @@ async function handleRequest(event) {
     // The original file is an image. Optimize it...
     const s3Object = await S3.getObject({ Bucket: MASTER_BUCKET, Key: masterKey }).promise();
     const headers = (event.headers && typeof event.headers === 'object' && event.headers) || {};
-    const optimizedObject = await optimize(s3Object, width, height, headers, format);
+    const optimizedObject = await optimize(s3Object, width, height, headers, format, card ? 'booking-grid' : null);
 
     await S3.putObject({
       Body: optimizedObject.buffer,
@@ -157,7 +162,7 @@ function checkAndNormaliseKey(key) {
   if (ALLOWED_RESOLUTIONS.size > 0 && !ALLOWED_RESOLUTIONS.has(resolutionKey)) {
     return null;
   }
-  return { optimizedKey: key, keyParts: match };
+  return { optimizedKey: key, width: Number(match[2]), height: Number(match[3]), masterKey: match[4] };
 }
 
 function getMatch(query) {
