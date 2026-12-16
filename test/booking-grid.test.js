@@ -3,9 +3,9 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const sharp = require('sharp');
-const { getBookingGridRequest, optimize } = require('../image');
+const { getPresetRequest, optimize } = require('../image');
 
-const request = (extra = {}) => getBookingGridRequest({
+const request = (extra = {}) => getPresetRequest({
   preset: 'booking-grid', key: 'photos/Lake + boat.jpg', width: '640', ...extra,
 });
 const source = (width, height) => sharp({
@@ -22,7 +22,7 @@ test('card requests have separate versioned caches for every size, source and fo
   assert.notEqual(request({ format: 'jpeg' }).optimizedKey, card.optimizedKey);
   assert.notEqual(request({ width: '320' }).optimizedKey, card.optimizedKey);
   assert.notEqual(request({ key: 'photos/Lake + boat.png' }).optimizedKey, card.optimizedKey);
-  assert.equal(getBookingGridRequest({ key: 'photo.jpg' }), null);
+  assert.equal(getPresetRequest({ key: 'photo.jpg' }), null);
 });
 
 test('card validation bounds generated sizes and rejects invalid keys and formats', () => {
