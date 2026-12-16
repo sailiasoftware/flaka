@@ -51,7 +51,7 @@ It applies EXIF orientation and centre crops to exact dimensions, including
 enlargement for small originals, so responsive width descriptors stay accurate.
 JPEG, PNG and WebP sources are supported.
 
-AVIF (`format=avif`) uses quality 50 with effort 4; WebP uses quality 75.
+AVIF (`format=avif`) uses quality 50 with effort 1; WebP uses quality 75.
 `format=jpeg` provides a quality 78 fallback on white.
 The preset does not use Accept negotiation, and its
 `booking-grid/v1/<format>/<width>w/...` cache is separate from existing

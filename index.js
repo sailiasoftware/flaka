@@ -19,7 +19,7 @@ const DEFAULT_RESOLUTION = process.env.DEFAULT_RESOLUTION;
 const ALLOWED_IMAGE_TYPES = ['image/jpg', 'image/jpeg', 'image/png', 'image/webp'];
 
 /** Bumps when handler behavior changes — check CloudWatch or response header X-Flaka-Build */
-const BUILD_ID = 'booking-grid-2026-12-16a';
+const BUILD_ID = 'booking-grid-2026-12-16b';
 console.log('[flaka] build', BUILD_ID);
 
 function withBuildHeaders(headers) {

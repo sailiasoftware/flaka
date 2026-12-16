@@ -57,7 +57,8 @@ async function optimize(s3Object, width, height, headers, format, preset = null)
     image.flatten({ background: '#ffffff' }).jpeg({ quality: preset === 'booking-grid' ? 78 : 90 });
     contentType = 'image/jpeg';
   } else if (format === 'avif') {
-    image.avif({ quality: 50, effort: 4 });
+    // Higher effort timed out on large photos within the 10-second Lambda limit.
+    image.avif({ quality: 50, effort: 1 });
     contentType = 'image/avif';
   } else if (format === 'webp') {
     image.webp({ quality: 75, effort: 4 });
