@@ -1,6 +1,7 @@
 'use strict';
 
 const { test } = require('node:test');
+Object.assign(require('../legacy-presets.json'), require('../deployments/sailia/legacy-presets.json'));
 const assert = require('node:assert/strict');
 const sharp = require('sharp');
 const AWS = require('aws-sdk');
@@ -92,4 +93,62 @@ test('failed downloads and invalid bytes never populate a cache or redirect cons
     assert.equal(ordinary.headers.location, `https://originals.example.test/${key}`);
   }
   assert.equal(variants.size, count);
+});
+
+test('configured boxes support both fits, distinct qualities and lossless output', async () => {
+  const key = 'example.png';
+  originals.set(key, await sharp({
+    create: { width: 400, height: 100, channels: 4, background: '#11223380' },
+  }).png().toBuffer());
+  const query = { key, width: '1280', height: '720', fit: 'contain', format: 'jpeg' };
+  for (const [options, variant, dimensions] of [
+    [{}, 'contain/jpeg/90', [400, 100]],
+    [{ quality: '85' }, 'contain/jpeg/85', [400, 100]],
+    [{ fit: 'cover', quality: '85' }, 'cover/jpeg/85', [1280, 720]],
+    [{ format: 'png' }, 'contain/png/lossless', [400, 100]],
+    [{ format: 'webp', quality: '65' }, 'contain/webp/65', [400, 100]],
+    [{ format: 'avif', quality: '60' }, 'contain/avif/60', [400, 100]],
+  ]) {
+    const result = await invoke({ ...query, ...options });
+    const format = options.format || 'jpeg';
+    const path = `transforms/v1/1280x720/${variant}/${key}.${format === 'jpeg' ? 'jpg' : format}`;
+    assert.equal(result.headers.location, `https://variants.example.test/${path}`);
+    const file = variants.get(path);
+    assert.equal(file.ContentType, `image/${format}`);
+    const meta = await sharp(file.Body).metadata();
+    assert.deepEqual([meta.width, meta.height], dimensions);
+    assert.equal(meta.hasAlpha, format !== 'jpeg');
+  }
+  assert.notDeepEqual(variants.get(`transforms/v1/1280x720/contain/jpeg/85/${key}.jpg`).Body,
+    variants.get(`transforms/v1/1280x720/contain/jpeg/90/${key}.jpg`).Body);
+  originals.delete(key);
+  assert.equal((await invoke({ ...query, quality: '90' })).body, 'Image already optimized');
+});
+
+test('invalid or mixed transforms cannot fall through to a cached browser image', async () => {
+  const query = { key: 'example.png', width: '1280', height: '720', fit: 'cover', format: 'avif' };
+  for (const change of [
+    { width: '01280' }, { width: 1280 }, { height: '721' }, { height: undefined }, { width: '99999' },
+    { quality: '050' }, { quality: '75' }, { quality: 50 }, { format: 'png', quality: '50' },
+    { fit: 'inside' }, { fit: undefined }, { format: undefined }, { format: '__proto__' },
+    { preset: 'booking-grid' }, { key: '../lake.jpg' }, { key: 'a.svg' },
+  ]) assert.equal((await invoke({ ...query, ...change })).statusCode, 400, JSON.stringify(change));
+});
+
+test('equivalent transforms reuse old cache entries, but different fit or quality cannot', async () => {
+  const key = 'warm.jpg';
+  originals.set(key, await sharp({ create: { width: 54, height: 43, channels: 3, background: 'red' } }).jpeg().toBuffer());
+  for (const [preset, fit, height, quality] of [['gallery', 'contain', '640', '90'], ['booking-grid', 'cover', '204', '78']]) {
+    const base = { key, width: '320', format: 'jpeg' };
+    const old = await invoke({ ...base, preset });
+    const query = { ...base, height, fit, quality };
+    const current = await invoke(query);
+    assert.equal(current.body, 'Image already optimized');
+    assert.equal(current.headers.location, old.headers.location);
+    for (const change of [{ quality: '85' }, { fit: fit === 'cover' ? 'contain' : 'cover' }]) {
+      const fresh = await invoke({ ...query, ...change });
+      assert.equal(fresh.statusCode, 301);
+      assert.notEqual(fresh.headers.location, old.headers.location);
+    }
+  }
 });
