@@ -63,6 +63,19 @@ Deploy this optimizer and verify AVIF, WebP and JPEG preset responses **before**
 deploying the Sailia booking grid caller. Existing callers remain compatible;
 rolling back Sailia does not require rolling back the optimizer.
 
+## Product galleries
+
+Use `?key=path%2Fphoto.jpg&preset=gallery&width=960&format=avif` for the shared carousel.
+Thumbnail widths are 32, 50, 64, 80, 100 and 150. Main widths are 320, 480,
+640, 800, 960, 1280, 1600 and 2048. Gallery variants preserve orientation and
+aspect ratio without cropping or enlarging. Height is capped at twice the
+requested width or 2048 pixels, whichever is smaller. AVIF, WebP and JPEG
+are cached under `gallery/v1/<format>/<width>w/`.
+
+Google Things to do must keep using the separate `2048x1366` JPEG export
+with `format=jpeg&v=1` and no preset. Its cache and URLs must not depend on
+browser format support. Verify both paths before enabling the gallery caller.
+
 ## Tests
 
 Run `npm ci` and `npm test`. Tests generate image buffers locally and exercise conversion, dimensions, transparency, orientation and cache separation; no AWS calls are made.

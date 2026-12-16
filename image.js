@@ -23,22 +23,28 @@ function clientAcceptsWebp(headers) {
   return accept.includes('image/webp');
 }
 
-// Fixed dimensions keep srcset width descriptors accurate for portrait and landscape sources.
+// Gallery sizes are bounds, whereas grid cards promise exact dimensions.
 const BOOKING_GRID_WIDTHS = new Set([160, 240, 320, 480, 640, 960, 1280, 1920]);
 
-function getBookingGridRequest(query) {
+const GALLERY_WIDTHS = new Set([32, 50, 64, 80, 100, 150, 320, 480, 640, 800, 960, 1280, 1600, 2048]);
+
+function getPresetRequest(query) {
   if (query.preset === undefined || query.preset === null) return null;
-  if (query.preset !== 'booking-grid' || typeof query.key !== 'string') return false;
-  if (typeof query.width !== 'string' || !/^[1-9]\d*$/.test(query.width) || !BOOKING_GRID_WIDTHS.has(Number(query.width))) return false;
+  if (!['booking-grid', 'gallery'].includes(query.preset) || typeof query.key !== 'string') return false;
+  const gallery = query.preset === 'gallery';
+  const widths = gallery ? GALLERY_WIDTHS : BOOKING_GRID_WIDTHS;
+  if (typeof query.width !== 'string' || !/^[1-9]\d*$/.test(query.width) || !widths.has(Number(query.width))) return false;
   const format = query.format === undefined ? 'webp' : query.format;
   if (!['avif', 'webp', 'jpeg'].includes(format)) return false;
   const masterKey = query.key.replace(/^\/+/, '').replace(/^\d+x\d+\//, '');
   if (!/\.(jpe?g|png|webp)$/i.test(masterKey) || /(^|\/)\.\.?($|\/)|[\u0000-\u001f]/.test(masterKey)) return false;
   const width = Number(query.width);
   const extension = format === 'jpeg' ? 'jpg' : format;
+  // Bound tall originals too, so a portrait cannot trigger an unbounded AVIF encode.
+  const height = gallery ? Math.min(width * 2, 2048) : Math.round(width / 1.57);
   return {
-    masterKey, width, height: Math.round(width / 1.57), format,
-    optimizedKey: `booking-grid/v1/${format}/${width}w/${masterKey}.${extension}`,
+    masterKey, width, height, format,
+    optimizedKey: `${query.preset}/v1/${format}/${width}w/${masterKey}.${extension}`,
   };
 }
 
@@ -78,4 +84,4 @@ async function optimize(s3Object, width, height, headers, format, preset = null)
   return { buffer: await image.toBuffer(), contentType };
 }
 
-module.exports = { getExplicitFormat, getOptimizedKey, getBookingGridRequest, optimize };
+module.exports = { getExplicitFormat, getOptimizedKey, getPresetRequest, optimize };

@@ -33,13 +33,18 @@ AWS.S3 = class {
 const { handler } = require('../index');
 const invoke = queryStringParameters => handler({ queryStringParameters, headers: { accept: 'image/webp' } });
 
-test('cache misses and hits keep browser, Google and card encodings separate', async () => {
+test('cache misses and hits keep browser, Google, gallery and card encodings separate', async () => {
   const key = 'photos/Lake + boat.webp';
   originals.set(key, await sharp({
     create: { width: 600, height: 400, channels: 4, background: '#12345680' },
   }).webp().toBuffer());
   const card = { key, preset: 'booking-grid', width: '320' };
+  const gallery = { key, preset: 'gallery', width: '320' };
   const cases = [
+    [{ ...gallery, format: 'avif' }, `gallery/v1/avif/320w/${key}.avif`, 'avif', 320, 213],
+    [{ ...gallery, format: 'webp' }, `gallery/v1/webp/320w/${key}.webp`, 'webp', 320, 213],
+    [{ ...gallery, format: 'jpeg' }, `gallery/v1/jpeg/320w/${key}.jpg`, 'jpeg', 320, 213],
+    [{ ...gallery, width: '2048', format: 'jpeg' }, `gallery/v1/jpeg/2048w/${key}.jpg`, 'jpeg', 600, 400],
     [{ key }, `1280x720/${key}`, 'webp', 600, 400],
     [{ key: `2048x1366/${key}`, format: 'jpeg', v: '1' }, `formats/v1/jpeg/2048x1366/${key}.jpg`, 'jpeg', 600, 400],
     [{ key, format: 'png' }, `formats/v1/png/1280x720/${key}.png`, 'png', 600, 400],
@@ -57,6 +62,7 @@ test('cache misses and hits keep browser, Google and card encodings separate', a
     assert.equal(file.ContentType, `image/${format}`);
     const meta = await sharp(file.Body).metadata();
     assert.deepEqual([meta.width, meta.height], [width, height]);
+    if (query.preset === 'gallery') assert.equal(meta.hasAlpha, format !== 'jpeg');
     if (format === 'avif') assert.equal(meta.compression, 'av1');
     else assert.equal(meta.format, format);
   }
@@ -79,6 +85,7 @@ test('failed downloads and invalid bytes never populate a cache or redirect cons
       assert.equal(response.statusCode, 500);
       assert.equal(response.headers.location, undefined);
     }
+    assert.equal((await invoke({ key, preset: 'gallery', width: '2048', format: 'avif' })).statusCode, 500);
     assert.equal((await invoke({ key, format: 'jpeg' })).statusCode, 500);
     const ordinary = await invoke({ key });
     assert.equal(ordinary.statusCode, 301);
