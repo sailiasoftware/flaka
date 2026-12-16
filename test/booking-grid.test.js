@@ -54,12 +54,19 @@ test('portrait and panoramic photos crop to the same card box', async () => {
 });
 
 test('card JPEG fallback ignores WebP Accept and EXIF orientation precedes cropping', async () => {
-  const input = await sharp(await source(300, 100)).jpeg().withMetadata({ orientation: 6 }).toBuffer();
+  // The red left half should become the top half after a clockwise turn.
+  const red = await sharp({ create: { width: 150, height: 100, channels: 3, background: 'red' } }).png().toBuffer();
+  const input = await sharp(await source(300, 100)).composite([{ input: red, left: 0, top: 0 }])
+    .jpeg().withMetadata({ orientation: 6 }).toBuffer();
   const result = await optimize({ Body: input }, 320, 204, { accept: 'image/webp' }, 'jpeg', 'booking-grid');
   const metadata = await sharp(result.buffer).metadata();
   assert.equal(result.contentType, 'image/jpeg');
   assert.deepEqual([metadata.width, metadata.height, metadata.format], [320, 204, 'jpeg']);
   assert.equal(metadata.orientation, undefined);
+  const pixels = await sharp(result.buffer).raw().toBuffer();
+  const redAt = (x, y) => pixels[(y * 320 + x) * 3];
+  assert.ok(redAt(240, 50) > 220);
+  assert.ok(redAt(80, 150) < 60);
 });
 
 test('card AVIF output has matching bytes and dimensions regardless of Accept', async () => {
