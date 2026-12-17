@@ -1,26 +1,28 @@
-/*! Sailia booking card cache. Source and rollback: github.com/sailiasoftware/flaka (deployments/sailia/worker). */
-import presets from '../legacy-presets.json' with { type: 'json' };
-
-const cards = presets['booking-grid'];
+/*! Flaka public image cache. Source and rollback: https://github.com/sailiasoftware/flaka#sailias-cloudflare-worker */
 const origin = 'https://images.sailia.com';
 const preview = 'https://flaka-image-cache-preview.georgelewis.workers.dev';
 const bucket = 'https://sailiabucket-optimized-images.s3.eu-west-2.amazonaws.com';
-const publicKey = /^(?:bookingGridFolderImages|bookingGridGiftCardImages|sessionImages|activityTypeImages|tenants\/\d+\/(?:tenant-images|booking-grid-images)\/upl_[a-z0-9]+)\/[^/\\?\x00-\x1f]+\.(?:jpg|jpeg|png|webp)$/i;
+const options = Object.freeze({ redirect: 'manual', cache: 'no-store' });
+const parameters = new Set(['key', 'width', 'height', 'fit', 'quality', 'format', 'preset', 'v']);
 
-function cardDestination(request, url) {
+// Flaka owns the allowed transforms. Never share responses negotiated via Accept.
+function publicImage(request, url) {
   if (request.method !== 'GET' || url.pathname !== '/image-optimizer') return;
   for (const name of request.headers.keys()) {
-    if (['authorization', 'cookie', 'range', 'x-api-key'].includes(name) || name.startsWith('if-') || name.startsWith('x-amz-')) return;
+    if (['authorization', 'cookie', 'range', 'x-api-key', 'origin'].includes(name) || name.startsWith('if-') || name.startsWith('x-amz-')) return;
   }
   if (/no-store|no-cache/i.test(request.headers.get('cache-control') || '')) return;
-
-  const { key, width, height, fit, format, quality } = Object.fromEntries(url.searchParams);
-  if (url.searchParams.size !== 6 || !publicKey.test(key) || fit !== cards.fit) return;
-  if (!Object.hasOwn(cards.heights, width) || height !== String(cards.heights[width])) return;
-  if (!Object.hasOwn(cards.quality, format) || quality !== String(cards.quality[format])) return;
-
-  const path = key.split('/').map(encodeURIComponent).join('/');
-  return `${bucket}/booking-grid/v1/${format}/${width}w/${path}.${format === 'jpeg' ? 'jpg' : format}`;
+  const query = url.searchParams;
+  for (const name of query.keys()) {
+    if (!parameters.has(name) || query.getAll(name).length !== 1) return;
+  }
+  const key = query.get('key');
+  if (!key || !/\.(jpe?g|png|webp)$/i.test(key) || /(^|\/)\.\.?($|\/)|[?\\\x00-\x1f]/.test(key)) return;
+  const format = query.get('format') === 'jpg' ? 'jpeg' : query.get('format');
+  if (!['avif', 'webp', 'jpeg', 'png'].includes(format)) return;
+  const source = key.replace(/^\/+/, '').replace(/^\d+x\d+\//, '');
+  const path = source.split('/').map(encodeURIComponent).join('/');
+  return { format, suffix: `/${path}.${format === 'jpeg' ? 'jpg' : format}` };
 }
 
 function shareable(response) {
@@ -32,30 +34,32 @@ function shareable(response) {
 export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
-    const destination = cardDestination(request, url);
-    if (url.origin !== origin && (url.origin !== preview || !destination)) {
+    if (url.origin === origin) ctx.passThroughOnException();
+    const variant = publicImage(request, url);
+    if (url.origin !== origin && (url.origin !== preview || !variant)) {
       return new Response('Not found', { status: 404 });
     }
-    if (!destination) return fetch(request);
+    if (!variant) return fetch(request);
 
-    // Keep image bytes separate from Cloudflare's ordinary origin/redirect cache.
+    // Keep bytes separate from the underlying origin's redirect cache.
     let cache;
     try {
-      cache = await caches.open('flaka-booking-grid-v1');
+      cache = await caches.open('flaka-images-v1');
       const hit = await cache.match(request.url);
       if (hit) return hit;
     } catch {
       console.warn('Flaka cache read failed');
     }
 
-    const options = { redirect: 'manual', cache: 'no-store' };
     const redirect = await fetch(origin + url.pathname + url.search, options);
-    if (redirect.status !== 301 || redirect.headers.get('location') !== destination || !shareable(redirect)) return redirect;
+    if (redirect.status !== 301 || !shareable(redirect)) return redirect;
+    const location = redirect.headers.get('location');
+    if (!location?.startsWith(bucket + '/') || /[?#\\]/.test(location) || !location.endsWith(variant.suffix)) return redirect;
 
     try {
-      const image = await fetch(destination, options);
+      const image = await fetch(location, options);
       const type = image.headers.get('content-type');
-      if (image.status !== 200 || !image.body || type !== `image/${url.searchParams.get('format')}` || !shareable(image)) return redirect;
+      if (image.status !== 200 || !image.body || type !== `image/${variant.format}` || !shareable(image)) return redirect;
 
       const headers = new Headers({
         'Content-Type': type,
@@ -74,7 +78,7 @@ export default {
       }
       return response;
     } catch {
-      // Retain the original redirect so the browser can still request the image.
+      // Preserve the browser's original path to S3 if the internal download fails.
       return redirect;
     }
   },

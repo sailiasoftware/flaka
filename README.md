@@ -8,25 +8,25 @@ This is a Lambda function that is used to decrease the network traffic and loadi
 
 ## Sailia's Cloudflare Worker
 
-The [booking card Worker](deployments/sailia/worker/index.mjs) sits in front of the existing Lambda **only when its route is enabled**. It avoids a browser redirect to S3 and a Lambda request on cache hits. [Wrangler configuration](deployments/sailia/worker/wrangler.jsonc) is the source of truth. Change it here, not in the dashboard editor. Lambda packaging and deployment are separate.
+The [public image Worker](deployments/sailia/worker/index.mjs) sits in front of the existing Lambda **only when its route is enabled**. It avoids a browser redirect to S3 and a Lambda request on cache hits. [Wrangler configuration](deployments/sailia/worker/wrangler.jsonc) is the source of truth. Change it here, not in the dashboard editor. Lambda packaging and deployment are separate.
 
 | Worker in the Sailia account | Where it runs |
 | --- | --- |
 | `flaka-image-cache-preview` | `flaka-image-cache-preview.georgelewis.workers.dev` only. Uses the public image origin and returns 404 for unsupported requests. |
 | `flaka-image-cache` | Production route `https://images.sailia.com/image-optimizer*`. Check **sailia.com → Workers Routes** for the active mapping. No DNS change or custom domain. |
 
-Only anonymous GETs for explicitly sized public booking cards are eligible. The Worker matches the frozen `booking-grid` settings below, verifies the exact optimised S3 redirect and serves the image bytes. On storage failure it returns Flaka's redirect. Legacy, signed, conditional, cookie-bearing and range requests keep going to the original endpoint on the production route.
+Only anonymous GETs for public images with an explicit output format are eligible. Flaka validates the transformation and selects the storage path. The Worker checks the optimised S3 host, source path, extension and response type before serving the image bytes. On storage failure it returns Flaka's redirect. Format-negotiated, signed, conditional, cookie-bearing and range requests keep going to the original endpoint on the production route.
 
 **Deploy and verify.** Run `npm ci && npm test` at the root with Node 22.12+ and then, from `deployments/sailia/worker`, use the Sailia Cloudflare account. Include the source link in the version message so anyone looking at **Cloudflare → Deployments** can find the exact code and operating instructions:
 
 ```sh
 revision=$(git rev-parse HEAD)
-message="Sailia booking card image cache · https://github.com/sailiasoftware/flaka/tree/$revision#sailias-cloudflare-worker"
+message="Flaka public image cache · https://github.com/sailiasoftware/flaka/tree/$revision#sailias-cloudflare-worker"
 npx wrangler@4.175.0 deploy --env='' --dry-run --message "$message"
 npx wrangler@4.175.0 deploy --env='' --message "$message"   # preview only
 ```
 
-Copy a public card's full `image-optimizer` URL from the shopfront. Substitute only the preview hostname. Request it twice with `curl -sS -D - -o /dev/null` (GET, no `-L`). Expect 200, the requested image MIME type, `X-Flaka-Build` and `X-Flaka-Cache: MISS` then `HIT` at the same location after the asynchronous write. Compare the bytes to `curl -fsSL` on the original URL. Check AVIF, WebP and JPEG. Confirm an extra query parameter returns 404 on preview. A dashboard editor preview is not a cache test.
+Copy a public image’s full `image-optimizer` URL with an explicit format. Substitute only the preview hostname. Request it twice with `curl -sS -D - -o /dev/null` (GET, no `-L`). Expect 200, the requested image MIME type, `X-Flaka-Build` and `X-Flaka-Cache: MISS` then `HIT` at the same location after the asynchronous write. Compare the bytes to `curl -fsSL` on the original URL. Check AVIF, WebP and JPEG. Confirm an extra query parameter returns 404 on preview. A dashboard editor preview is not a cache test.
 
 **Production is a separate manual release.** After preview checks and release approval, run `npx wrangler@4.175.0 deploy --env production --message "$message"` from the same clean checkout with the same revision and message. Confirm the route, repeat the checks on the live host and verify a legacy URL still redirects. Watch errors in Workers & Pages. Merging this repository deploys neither service.
 

@@ -30,7 +30,7 @@ function setup(t, responses) {
     return response;
   });
   async function run(input = url, init) {
-    const result = await worker.fetch(new Request(input, init), {}, { waitUntil: p => pending.push(p) });
+    const result = await worker.fetch(new Request(input, init), {}, { passThroughOnException() {}, waitUntil: p => pending.push(p) });
     await Promise.all(pending);
     return result;
   }
@@ -57,16 +57,16 @@ test('all card sizes and formats retain distinct bytes, without another origin c
   }
 });
 
-test('non-card, signed, ambiguous, authenticated and partial requests bypass a warm cache', async t => {
+test('negotiated, signed, ambiguous, authenticated and partial requests bypass a warm cache', async t => {
   const { run, entries, calls } = setup(t, []);
   entries.set(url, new Response('cached'));
-  for (const input of [url + '&width=640', url + '&X-Amz-Signature=x', url.replace('408', '409'), url.replace('50&', '60&'),
-    url.replace('cover', 'contain'), url.replace('bookingGridFolderImages', 'attachments'), url.replace('Lake', '..%2FLake'),
+  for (const input of [url + '&width=640', url + '&X-Amz-Signature=x', url.replace('avif', 'svg'), url.split('&')[0],
+    url.replace('Lake', '..%2FLake'),
     url.replace('image-optimizer', 'image-optimizer-old'), `${origin}/image-optimizer?key=photo.jpg&preset=booking-grid&width=640`]) {
     await run(input);
     assert.equal(calls.at(-1)[0].url, input);
   }
-  for (const init of [{ method: 'HEAD' }, { method: 'POST' }, ...['cookie', 'authorization', 'range', 'if-none-match', 'x-amz-date'].map(name => ({ headers: { [name]: 'x' } }))]) {
+  for (const init of [{ method: 'HEAD' }, { method: 'POST' }, ...['cookie', 'authorization', 'range', 'if-none-match', 'x-amz-date', 'origin'].map(name => ({ headers: { [name]: 'x' } }))]) {
     const count = calls.length;
     await run(url, init);
     assert.equal(calls[count][0].url, url);
@@ -76,7 +76,7 @@ test('non-card, signed, ambiguous, authenticated and partial requests bypass a w
 test('never follows a different object, external host, signed redirect or private response', async t => {
   const responses = [];
   const { run, calls, entries } = setup(t, responses);
-  for (const response of [redirect(location.replace('640w', '320w')), redirect(location.replace(bucket, 'https://other.test')),
+  for (const response of [redirect(location.replace('Lake', 'Forest')), redirect(location.replace(bucket, bucket + '.invalid')), redirect(location.replace(bucket, 'https://other.test')),
     redirect(location + '?signature=x'), redirect(location, { 'set-cookie': 'x' }), redirect(location, { 'cache-control': 'private' }),
     new Response('bad transform', { status: 400 })]) {
     const count = calls.length;
@@ -99,7 +99,7 @@ test('failed and uncacheable storage responses leave the original redirect intac
   }
 });
 
-test('the preview only fetches public card transforms from the fixed origin and tolerates cache outages', async t => {
+test('the preview only fetches public images from the fixed origin and tolerates cache outages', async t => {
   const { run, cache, calls } = setup(t, [redirect(), new Response('image', { headers: { 'content-type': 'image/avif' } })]);
   assert.equal((await run(preview + '/')).status, 404);
   assert.equal((await run(url.replace(origin, preview) + '&signature=x')).status, 404);
@@ -107,4 +107,25 @@ test('the preview only fetches public card transforms from the fixed origin and 
   cache.match = cache.put = async () => { throw new Error('unavailable'); };
   assert.equal(await (await run(url.replace(origin, preview))).text(), 'image');
   assert.equal(calls[0][0], url);
+});
+
+
+test('Flaka selects the prefix for any explicit transform, preset or export', async t => {
+  const responses = [];
+  const { run, entries } = setup(t, responses);
+  const variants = [
+    ['&width=400&height=300&fit=contain&quality=65&format=webp', 'transforms/v1/400x300/contain/webp/65', 'webp'],
+    ['&width=400&height=300&fit=cover&quality=85&format=webp', 'transforms/v1/400x300/cover/webp/85', 'webp'],
+    ['&width=400&height=300&fit=contain&format=png', 'transforms/v1/400x300/contain/png/lossless', 'png'],
+    ['&preset=gallery&width=80&format=avif', 'gallery/v1/avif/80w', 'avif'],
+    ['&format=jpg&v=1', 'formats/v1/jpeg/2048x1366', 'jpeg'],
+  ];
+  for (const [params, prefix, format] of variants) {
+    const input = `${origin}/image-optimizer?key=2048x1366%2Fphotos%2Flake.png${params}`;
+    const target = `${bucket}/${prefix}/photos/lake.png.${format === 'jpeg' ? 'jpg' : format}`;
+    responses.push(redirect(target), new Response(prefix, { headers: { 'content-type': `image/${format}` } }));
+    assert.equal(await (await run(input)).text(), prefix);
+    assert.equal(await (await run(input)).text(), prefix);
+  }
+  assert.equal(entries.size, variants.length);
 });
