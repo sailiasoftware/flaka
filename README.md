@@ -15,7 +15,17 @@ The [public image Worker](deployments/sailia/worker/index.mjs) sits in front of 
 | `flaka-image-cache-preview` | `flaka-image-cache-preview.georgelewis.workers.dev` only. Uses the public image origin and returns 404 for unsupported requests. |
 | `flaka-image-cache` | Production route `https://images.sailia.com/image-optimizer*`. Check **sailia.com → Workers Routes** for the active mapping. No DNS change or custom domain. |
 
-Only anonymous GETs for public images with an explicit output format are eligible. A single PostHog analytics cookie (`ph_phc_<project>_posthog`) is treated as anonymous and is never forwarded on cache fills. Any other or additional cookie bypasses the cache. Flaka validates the transformation and selects the storage path. The Worker checks the optimised S3 host, source path, extension and response type before serving the image bytes. On storage failure it returns Flaka's redirect. Format-negotiated, signed, conditional and range requests keep going to the original endpoint on the production route.
+Only anonymous GETs for public images with an explicit output format are eligible. Flaka validates the transformation and selects the storage path. The Worker checks the optimised S3 host, source path, extension and response type before serving the image bytes. On storage failure it returns Flaka's redirect. Format-negotiated, signed, conditional and range requests keep going to the original endpoint on the production route.
+
+**Public image requests are cookieless at the origin.** In Cloudflare → sailia.com → Rules → Request Header Transform Rules, `Flaka: remove cookies from public image requests` removes the `Cookie` request header before the Worker runs. This zone rule is managed separately from Wrangler:
+
+```text
+(http.host eq "images.sailia.com" and http.request.uri.path eq "/image-optimizer" and http.request.method in {"GET" "HEAD"})
+```
+
+Do not use this endpoint for images that require a session. The rule leaves `Authorization` intact. The Worker still bypasses its cache if it receives cookies (for example, if the rule is disabled). The preview hostname is outside this zone and rejects cookie-bearing requests.
+
+To verify the rule, repeat a warm public image GET on production with `Cookie: example=1; another=2`. Expect the same bytes and `X-Flaka-Cache: HIT`. Disable the named rule to restore cookie forwarding and the original bypass. Removing the Worker route alone does not disable the rule.
 
 **Deploy and verify.** Run `npm ci && npm test` at the root with Node 22.19+ and then, from `deployments/sailia/worker`, use the Sailia Cloudflare account. Include the source link in the version message so anyone looking at **Cloudflare → Deployments** can find the exact code and operating instructions:
 
