@@ -2,6 +2,7 @@
 const origin = 'https://images.sailia.com';
 const preview = 'https://flaka-image-cache-preview.georgelewis.workers.dev';
 const bucket = 'https://sailiabucket-optimized-images.s3.eu-west-2.amazonaws.com';
+const browserCache = 'public, max-age=300';
 const options = Object.freeze({ redirect: 'manual', cache: 'no-store' });
 const parameters = new Set(['key', 'width', 'height', 'fit', 'quality', 'format', 'preset', 'v']);
 
@@ -46,7 +47,12 @@ export default {
     try {
       cache = await caches.open('flaka-images-v1');
       const hit = await cache.match(request.url);
-      if (hit) return hit;
+      if (hit) {
+        // Cloudflare can apply the zone's longer browser TTL to cached responses.
+        const response = new Response(hit.body, hit);
+        response.headers.set('Cache-Control', browserCache);
+        return response;
+      }
     } catch {
       console.warn('Flaka cache read failed');
     }
@@ -63,7 +69,7 @@ export default {
 
       const headers = new Headers({
         'Content-Type': type,
-        'Cache-Control': 'public, max-age=300',
+        'Cache-Control': browserCache,
         'X-Content-Type-Options': 'nosniff',
         'X-Flaka-Cache': 'MISS',
       });
@@ -73,7 +79,7 @@ export default {
       if (cache) {
         const stored = response.clone();
         stored.headers.set('X-Flaka-Cache', 'HIT');
-        stored.headers.set('Cache-Control', 'public, max-age=300, s-maxage=3600');
+        stored.headers.set('Cache-Control', `${browserCache}, s-maxage=3600`);
         ctx.waitUntil(cache.put(request.url, stored).catch(() => console.warn('Flaka cache write failed')));
       }
       return response;

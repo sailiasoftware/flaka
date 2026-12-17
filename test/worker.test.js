@@ -57,6 +57,19 @@ test('all card sizes and formats retain distinct bytes, without another origin c
   }
 });
 
+test('a longer edge or zone lifetime does not extend browser caching', async t => {
+  const { run, entries } = setup(t, [redirect(), new Response('image', { headers: { 'content-type': 'image/avif' } })]);
+  const miss = await run();
+  assert.equal(miss.headers.get('cache-control'), 'public, max-age=300');
+  const stored = entries.get(url);
+  assert.match(stored.headers.get('cache-control'), /s-maxage=3600/);
+  stored.headers.set('cache-control', 'public, max-age=14400, s-maxage=3600');
+  const hit = await run();
+  assert.equal(hit.headers.get('cache-control'), miss.headers.get('cache-control'));
+  assert.equal(hit.headers.get('x-flaka-cache'), 'HIT');
+  assert.equal(await hit.text(), 'image');
+});
+
 test('negotiated, signed, ambiguous, authenticated and partial requests bypass a warm cache', async t => {
   const { run, entries, calls } = setup(t, []);
   entries.set(url, new Response('cached'));

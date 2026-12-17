@@ -17,7 +17,7 @@ The [public image Worker](deployments/sailia/worker/index.mjs) sits in front of 
 
 Only anonymous GETs for public images with an explicit output format are eligible. Flaka validates the transformation and selects the storage path. The Worker checks the optimised S3 host, source path, extension and response type before serving the image bytes. On storage failure it returns Flaka's redirect. Format-negotiated, signed, conditional, cookie-bearing and range requests keep going to the original endpoint on the production route.
 
-**Deploy and verify.** Run `npm ci && npm test` at the root with Node 22.12+ and then, from `deployments/sailia/worker`, use the Sailia Cloudflare account. Include the source link in the version message so anyone looking at **Cloudflare → Deployments** can find the exact code and operating instructions:
+**Deploy and verify.** Run `npm ci && npm test` at the root with Node 22.19+ and then, from `deployments/sailia/worker`, use the Sailia Cloudflare account. Include the source link in the version message so anyone looking at **Cloudflare → Deployments** can find the exact code and operating instructions:
 
 ```sh
 revision=$(git rev-parse HEAD)
@@ -26,11 +26,11 @@ npx wrangler@4.175.0 deploy --env='' --dry-run --message "$message"
 npx wrangler@4.175.0 deploy --env='' --message "$message"   # preview only
 ```
 
-Copy a public image’s full `image-optimizer` URL with an explicit format. Substitute only the preview hostname. Request it twice with `curl -sS -D - -o /dev/null` (GET, no `-L`). Expect 200, the requested image MIME type, `X-Flaka-Build` and `X-Flaka-Cache: MISS` then `HIT` at the same location after the asynchronous write. Compare the bytes to `curl -fsSL` on the original URL. Check AVIF, WebP and JPEG. Confirm an extra query parameter returns 404 on preview. A dashboard editor preview is not a cache test.
+Copy a public image’s full `image-optimizer` URL with an explicit format. Substitute only the preview hostname. Request it twice with `curl -sS -D - -o /dev/null` (GET, no `-L`). Expect 200, the requested image MIME type, `X-Flaka-Build` and `X-Flaka-Cache: MISS` then `HIT` at the same location after the asynchronous write. Compare the bytes to `curl -fsSL -H "Cache-Control: no-cache"` on the original production URL. This bypasses the Worker cache even when the production route is active. Check AVIF, WebP and JPEG. Confirm an extra query parameter returns 404 on preview. A dashboard editor preview is not a cache test.
 
 **Production is a separate manual release.** After preview checks and release approval, run `npx wrangler@4.175.0 deploy --env production --message "$message"` from the same clean checkout with the same revision and message. Confirm the route, repeat the checks on the live host and verify a legacy URL still redirects. Watch errors in Workers & Pages. Merging this repository deploys neither service.
 
-**Rollback:** remove the production route under **sailia.com → Workers Routes** to restore the AWS redirect path immediately for new requests. Leave the proxied DNS record alone. For a code-only rollback, restore a known good version in the Worker's Deployments tab and revert the matching change here.
+**Rollback:** remove the production route under **sailia.com → Workers Routes** to restore the AWS redirect path immediately for new requests. Leave the proxied DNS record alone. For a code-only rollback, restore a known good **image cache** version in the Worker's Deployments tab and revert the matching change here. Never roll back to the initial Hello World template while the route is active.
 
 **Freshness:** the cache uses the full URL, including all transform parameters. Each Cloudflare location fills independently (one hour at the edge, five minutes in browsers). Use a new object key for a replacement: reusing a key can leave the old derivative in S3 even after edge expiry. For an urgent single variant, correct the derivative first and purge the exact public URL including its query in Cloudflare, then verify the bytes. If needed, change the named cache version in the Worker and redeploy to bypass all previous entries. Already cached browser responses can last until expiry.
 
