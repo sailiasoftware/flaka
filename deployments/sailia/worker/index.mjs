@@ -9,8 +9,11 @@ const parameters = new Set(['key', 'width', 'height', 'fit', 'quality', 'format'
 // Flaka owns the allowed transforms. Never share responses negotiated via Accept.
 function publicImage(request, url) {
   if (request.method !== 'GET' || url.pathname !== '/image-optimizer') return;
+  // Only a single PostHog analytics cookie is anonymous. Origin fetches below use URLs without cookies.
+  const cookie = request.headers.get('cookie');
+  if (cookie !== null && !/^ph_phc_[a-zA-Z0-9]+_posthog=[^;,\s]+$/.test(cookie)) return;
   for (const name of request.headers.keys()) {
-    if (['authorization', 'cookie', 'range', 'x-api-key', 'origin'].includes(name) || name.startsWith('if-') || name.startsWith('x-amz-')) return;
+    if (['authorization', 'range', 'x-api-key', 'origin'].includes(name) || name.startsWith('if-') || name.startsWith('x-amz-')) return;
   }
   if (/no-store|no-cache/i.test(request.headers.get('cache-control') || '')) return;
   const query = url.searchParams;

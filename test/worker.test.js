@@ -57,6 +57,36 @@ test('all card sizes and formats retain distinct bytes, without another origin c
   }
 });
 
+test('PostHog alone shares anonymous image bytes without forwarding analytics to the origin', async t => {
+  const { run, calls } = setup(t, [redirect(), new Response('image', { headers: { 'content-type': 'image/avif' } })]);
+  const cookie = 'ph_phc_Example123_posthog=%7B%22distinct_id%22%3A%22abc%22%7D';
+  const miss = await run(url, { headers: { cookie } });
+  assert.equal(miss.headers.get('x-flaka-cache'), 'MISS');
+  for (const headers of [{}, { cookie: 'ph_phc_Example123_posthog=another-visitor' }]) {
+    const hit = await run(url, { headers });
+    assert.equal(hit.headers.get('x-flaka-cache'), 'HIT');
+    assert.equal(await hit.text(), 'image');
+  }
+  assert.deepEqual(calls, [url, location].map(address => [address, { redirect: 'manual', cache: 'no-store' }]));
+});
+
+test('mixed cookies, lookalikes and credentials still bypass a warm public image', async t => {
+  const { run, calls, entries } = setup(t, []);
+  entries.set(url, new Response('cached'));
+  const cookie = 'ph_phc_Example123_posthog=analytics';
+  for (const headers of [
+    { cookie: `${cookie}; session=private` }, { cookie: `session=private; ${cookie}` },
+    { cookie: `${cookie},session=private` }, { cookie: 'ph_phc_Example123_posthog_session=private' },
+    { cookie: 'ph_phc_Example123_posthog=' }, { cookie, authorization: 'Bearer private' },
+    { cookie, range: 'bytes=0-2' }, { cookie, origin: 'https://example.test' },
+  ]) {
+    const count = calls.length;
+    await run(url, { headers });
+    assert.equal(calls.length, count + 1);
+    assert.equal(calls[count][0].headers.get('cookie'), headers.cookie);
+  }
+});
+
 test('a longer edge or zone lifetime does not extend browser caching', async t => {
   const { run, entries } = setup(t, [redirect(), new Response('image', { headers: { 'content-type': 'image/avif' } })]);
   const miss = await run();
