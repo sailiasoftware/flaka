@@ -17,16 +17,18 @@ The [booking card Worker](deployments/sailia/worker/index.mjs) sits in front of 
 
 Only anonymous GETs for explicitly sized public booking cards are eligible. The Worker matches the frozen `booking-grid` settings below, verifies the exact optimised S3 redirect and serves the image bytes. On storage failure it returns Flaka's redirect. Legacy, signed, conditional, cookie-bearing and range requests keep going to the original endpoint on the production route.
 
-**Deploy and verify.** Run `npm ci && npm test` at the root with Node 22.12+ and then, from `deployments/sailia/worker`, use the Sailia Cloudflare account:
+**Deploy and verify.** Run `npm ci && npm test` at the root with Node 22.12+ and then, from `deployments/sailia/worker`, use the Sailia Cloudflare account. Include the source link in the version message so anyone looking at **Cloudflare → Deployments** can find the exact code and operating instructions:
 
 ```sh
-npx wrangler@4.175.0 deploy --env='' --dry-run
-npx wrangler@4.175.0 deploy --env=''   # preview only
+revision=$(git rev-parse HEAD)
+message="Sailia booking card image cache · https://github.com/sailiasoftware/flaka/tree/$revision#sailias-cloudflare-worker"
+npx wrangler@4.175.0 deploy --env='' --dry-run --message "$message"
+npx wrangler@4.175.0 deploy --env='' --message "$message"   # preview only
 ```
 
 Copy a public card's full `image-optimizer` URL from the shopfront. Substitute only the preview hostname. Request it twice with `curl -sS -D - -o /dev/null` (GET, no `-L`). Expect 200, the requested image MIME type, `X-Flaka-Build` and `X-Flaka-Cache: MISS` then `HIT` at the same location after the asynchronous write. Compare the bytes to `curl -fsSL` on the original URL. Check AVIF, WebP and JPEG. Confirm an extra query parameter returns 404 on preview. A dashboard editor preview is not a cache test.
 
-**Production is a separate manual release.** After preview checks and release approval, run `npx wrangler@4.175.0 deploy --env production` from that directory. Confirm the route, repeat the checks on the live host and verify a legacy URL still redirects. Watch errors in Workers & Pages. Merging this repository deploys neither service.
+**Production is a separate manual release.** After preview checks and release approval, run `npx wrangler@4.175.0 deploy --env production --message "$message"` from the same clean checkout with the same revision and message. Confirm the route, repeat the checks on the live host and verify a legacy URL still redirects. Watch errors in Workers & Pages. Merging this repository deploys neither service.
 
 **Rollback:** remove the production route under **sailia.com → Workers Routes** to restore the AWS redirect path immediately for new requests. Leave the proxied DNS record alone. For a code-only rollback, restore a known good version in the Worker's Deployments tab and revert the matching change here.
 
