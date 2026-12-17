@@ -6,7 +6,33 @@ This is a Lambda function that is used to decrease the network traffic and loadi
 
 [![JCRnMG9.md.png](https://iili.io/JCRnMG9.md.png)](https://freeimage.host/i/JCRnMG9)
 
-#### Process when an image is requested:
+## Sailia's Cloudflare Worker
+
+The [booking card Worker](deployments/sailia/worker/index.mjs) sits in front of the existing Lambda **only when its route is enabled**. It avoids a browser redirect to S3 and a Lambda request on cache hits. [Wrangler configuration](deployments/sailia/worker/wrangler.jsonc) is the source of truth. Change it here, not in the dashboard editor. Lambda packaging and deployment are separate.
+
+| Worker in the Sailia account | Where it runs |
+| --- | --- |
+| `flaka-image-cache-preview` | `flaka-image-cache-preview.georgelewis.workers.dev` only. Uses the public image origin and returns 404 for unsupported requests. |
+| `flaka-image-cache` | Production route `https://images.sailia.com/image-optimizer*`. Check **sailia.com → Workers Routes** for the active mapping. No DNS change or custom domain. |
+
+Only anonymous GETs for explicitly sized public booking cards are eligible. The Worker matches the frozen `booking-grid` settings below, verifies the exact optimised S3 redirect and serves the image bytes. On storage failure it returns Flaka's redirect. Legacy, signed, conditional, cookie-bearing and range requests keep going to the original endpoint on the production route.
+
+**Deploy and verify.** Run `npm ci && npm test` at the root with Node 22.12+ and then, from `deployments/sailia/worker`, use the Sailia Cloudflare account:
+
+```sh
+npx wrangler@4.175.0 deploy --env='' --dry-run
+npx wrangler@4.175.0 deploy --env=''   # preview only
+```
+
+Copy a public card's full `image-optimizer` URL from the shopfront. Substitute only the preview hostname. Request it twice with `curl -sS -D - -o /dev/null` (GET, no `-L`). Expect 200, the requested image MIME type, `X-Flaka-Build` and `X-Flaka-Cache: MISS` then `HIT` at the same location after the asynchronous write. Compare the bytes to `curl -fsSL` on the original URL. Check AVIF, WebP and JPEG. Confirm an extra query parameter returns 404 on preview. A dashboard editor preview is not a cache test.
+
+**Production is a separate manual release.** After preview checks and release approval, run `npx wrangler@4.175.0 deploy --env production` from that directory. Confirm the route, repeat the checks on the live host and verify a legacy URL still redirects. Watch errors in Workers & Pages. Merging this repository deploys neither service.
+
+**Rollback:** remove the production route under **sailia.com → Workers Routes** to restore the AWS redirect path immediately for new requests. Leave the proxied DNS record alone. For a code-only rollback, restore a known good version in the Worker's Deployments tab and revert the matching change here.
+
+**Freshness:** the cache uses the full URL, including all transform parameters. Each Cloudflare location fills independently (one hour at the edge, five minutes in browsers). Use a new object key for a replacement: reusing a key can leave the old derivative in S3 even after edge expiry. For an urgent single variant, correct the derivative first and purge the exact public URL including its query in Cloudflare, then verify the bytes. If needed, change the named cache version in the Worker and redeploy to bypass all previous entries. Already cached browser responses can last until expiry.
+
+#### Process at the AWS origin:
 1) User makes request to API Gateway in the form "https://apiurl.com/image-optimizer?key=1280x720/path/to/file.jpg"
 2) API invokes Lambda function. The string query "key" is used to determine the location of the requested object
 3) Lambda function checks if an optimized version of the requested image exists in the optimized bucket (at the requested resolution).  (3.5) If The optimized image does not exist, the lambda function grabs the image from the master bucket and optimizes the image
